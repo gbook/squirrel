@@ -39,13 +39,16 @@ def test_roundtrip(tmp_path):
     assert set(subjects) == {"S001", "S002"}
     s1 = subjects["S001"]
     assert s1.sex == "F"
-    assert s1.date_of_birth == datetime.date(1990, 5, 17)
+    # dates come back as strings in the canonical form
+    assert s1.date_of_birth == "1990-05-17"
     assert s1.alternate_ids == ["A", "B"]
+    assert subjects["S002"].date_of_birth is None
 
     studies = pkg.get_study_list(s1.row_id)
     assert len(studies) == 1
     assert studies[0].modality == "MR"
     assert studies[0].study_number == 1
+    assert studies[0].datetime == "2025-01-02 03:04:05"
 
     series = pkg.get_series_list(studies[0].row_id)
     assert sorted(s.description for s in series) == ["T1", "T2"]
@@ -128,3 +131,70 @@ def test_update_after_load(tmp_path):
     s.notes = "edited"
     s.store()
     assert pkg.get_subject(s.row_id).notes == "edited"
+
+
+@pytest.mark.parametrize("given, stored", [
+    ("1990", "1990-00-00"),
+    ("1990-05", "1990-05-00"),
+    ("1990-05-00", "1990-05-00"),
+    ("1990-00-00", "1990-00-00"),
+    ("1990-05-17", "1990-05-17"),
+    ("19900517", "1990-05-17"),
+    (datetime.date(1990, 5, 17), "1990-05-17"),
+    ("", None),
+    (None, None),
+])
+def test_partial_date_of_birth(tmp_path, given, stored):
+    pkg = squirrel.new(tmp_path / "x.sqrl")
+    s = pkg.add_subject("S001", date_of_birth=given)
+    assert s.date_of_birth == stored
+    assert pkg.get_subject(s.row_id).date_of_birth == stored
+
+
+def test_date_of_birth_drops_time(tmp_path):
+    pkg = squirrel.new(tmp_path / "x.sqrl")
+    s = pkg.add_subject("S001", date_of_birth=datetime.datetime(1990, 5, 17, 8, 30))
+    assert s.date_of_birth == "1990-05-17"
+
+
+@pytest.mark.parametrize("given, stored", [
+    ("2025-01-02T03:04:05", "2025-01-02 03:04:05"),
+    ("2025-01-02 03:04:05.123", "2025-01-02 03:04:05"),
+    ("2025-01-02T03:04Z", "2025-01-02 03:04:00"),
+    ("2025-01-02", "2025-01-02"),
+    ("2025-01", "2025-01-00"),
+    ("2025-00-00 00:00:00", "2025-00-00"),       # a partial date has no time
+    ("0000-00-00 00:00:00", None),               # older anonymization
+])
+def test_partial_datetime(tmp_path, given, stored):
+    pkg = squirrel.new(tmp_path / "x.sqrl")
+    subj = pkg.add_subject("S001")
+    st = pkg.add_study(subj, modality="MR", datetime=given)
+    assert pkg.get_study(st.row_id).datetime == stored
+
+
+@pytest.mark.parametrize("bad", ["1990-13-01", "1990-02-30", "1990-00-15", "May 1990", "90-05-17"])
+def test_invalid_dates_rejected(tmp_path, bad):
+    pkg = squirrel.new(tmp_path / "x.sqrl")
+    with pytest.raises(ValueError):
+        pkg.add_subject("S001", date_of_birth=bad)
+
+
+def test_partial_dates_round_trip(tmp_path):
+    path = tmp_path / "pkg.sqrl"
+    pkg = squirrel.new(path, name="partial")
+    s = pkg.add_subject("S001", date_of_birth="1990")
+    pkg.add_study(s, modality="MR", datetime="2025-03")
+    # two observations with the same name and year are allowed (anonymized data)
+    pkg.add_observation(s, "MMSE", value="29", date_start="2025")
+    pkg.add_observation(s, "MMSE", value="27", date_start="2025")
+    pkg.write()
+
+    pkg = squirrel.load(path)
+    s = pkg.get_subject(pkg.find_subject("S001"))
+    assert s.date_of_birth == "1990-00-00"
+    assert pkg.get_study_list(s.row_id)[0].datetime == "2025-03-00"
+    obs = pkg.get_observation_list(s.row_id)
+    assert [(o.value, o.date_start) for o in obs] == [("29", "2025-00-00"), ("27", "2025-00-00")]
+    # lookups accept any accepted form, and return the first by sequence number
+    assert pkg.find_observation("S001", "MMSE", "2025") == obs[0].row_id

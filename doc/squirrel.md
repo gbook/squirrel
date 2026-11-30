@@ -273,6 +273,7 @@ squirrel modify <package> --operation <op> --object <type> [options]
 | `--startnum <num>` | Starting number for renumbering. Default: `1`. Used with `renumber` |
 | `--prefix <string>` | Prefix prepended to renumbered IDs (e.g. `sub` → `sub0001`, `sub0002`). Used with `renumber` |
 | `--random` | Randomly assign new IDs instead of sorting subjects ascending before renumbering. Used with `renumber` |
+| `--phidates <year\|remove>` | What `removephi` does to patient dates: `year` (default) keeps only the year and drops the time; `remove` blanks them |
 
 **Operations** (`--operation`)
 
@@ -282,7 +283,7 @@ squirrel modify <package> --operation <op> --object <type> [options]
 | `remove` | Remove an existing object (and its children) from the package |
 | `update` | Update fields of an existing object |
 | `splitbymodality` | Split the package into separate packages, one per imaging modality |
-| `removephi` | Strip Protected Health Information (dates, IDs) from the package |
+| `removephi` | Remove Protected Health Information: patient dates keep only their year (or are blanked with `--phidates remove`). See [Dates](#dates) |
 | `renumber` | Reassign subject IDs sequentially (1–N); original ID is moved to AlternateIDs |
 | `embeddb` | Backfill the embedded `squirrel.db` read cache into a package written before it was kept in sync automatically |
 
@@ -327,8 +328,11 @@ squirrel modify study.sqrl --operation remove --object series \
 # Split package by imaging modality
 squirrel modify study.sqrl --operation splitbymodality
 
-# Remove PHI
+# Remove PHI: patient dates keep only the year (HIPAA Safe Harbor)
 squirrel modify study.sqrl --operation removephi
+
+# Remove PHI: blank patient dates entirely
+squirrel modify study.sqrl --operation removephi --phidates remove
 
 # Renumber subjects 1–N (sorted ascending, auto-sized IDs)
 squirrel modify study.sqrl --operation renumber

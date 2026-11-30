@@ -25,6 +25,8 @@ add_executable(squirrel-gui WIN32
     propertygrid.cpp    propertygrid.h
     extractdialog.cpp   extractdialog.h
     editpackagedialog.cpp editpackagedialog.h
+    objectedit.cpp      objectedit.h
+    objecteditdialog.cpp objecteditdialog.h
     loadingdialog.cpp   loadingdialog.h
     imageviewer.cpp     imageviewer.h
     imageview.cpp       imageview.h

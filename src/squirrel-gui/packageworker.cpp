@@ -10,6 +10,7 @@
 #include <QMutexLocker>
 
 #include "dicomslice.h"
+#include "modify.h"
 #include "squirrel.h"
 
 PackageWorker::PackageWorker(QObject *parent) : QObject(parent) {}
@@ -196,7 +197,7 @@ void PackageWorker::UpdatePackageInfo(const PackageInfo &info) {
     }
 
     const PackageInfo before{sqrl->PackageName, sqrl->Description, sqrl->License, sqrl->Readme, sqrl->Changes, sqrl->Notes};
-    const QDateTime beforeDatetime = sqrl->Datetime;   /* WriteUpdate() stamps the write time */
+    const QString beforeDatetime = sqrl->Datetime;   /* WriteUpdate() stamps the write time */
 
     sqrl->PackageName = info.name;
     sqrl->Description = info.description;
@@ -219,4 +220,82 @@ void PackageWorker::UpdatePackageInfo(const PackageInfo &info) {
     }
     sqrl->Log("Package information saved");
     emit PackageUpdated(BuildSnapshot(sqrl.get()));
+}
+
+/* ------------------------------------------------------------ */
+void PackageWorker::LoadObjectForEdit(const ObjectEdit &request) {
+    if (!sqrl) {
+        emit ObjectEditFailed("No package is open.");
+        return;
+    }
+    ObjectEdit e = request;
+    QString m;
+    if (!LoadObjectEdit(sqrl.get(), e, m)) {
+        emit ObjectEditFailed(m);
+        return;
+    }
+    emit ObjectEditReady(e);
+}
+
+/* ------------------------------------------------------------ */
+/* Same code path as `squirrel modify --operation update`: only the changed
+   variables are sent, IDs and numbers are checked for duplicates, the package
+   is resequenced, files move if a folder name changed, and squirrel.json is
+   rewritten. */
+void PackageWorker::UpdateObject(const ObjectEdit &edit) {
+    if (!sqrl) {
+        emit ObjectUpdated(false, "No package is open.", SnapshotPtr());
+        return;
+    }
+    const QString path = sqrl->GetPackagePath();
+    if (!QFileInfo(path).isWritable()) {
+        emit ObjectUpdated(false, QString("%1 is read-only, so the changes cannot be saved.").arg(QDir::toNativeSeparators(path)), SnapshotPtr());
+        return;
+    }
+
+    modification mod{};
+    mod.operation = "update";
+    mod.subjectID = edit.subjectID;
+    mod.studyNumber = edit.studyNumber;
+    mod.seriesNumber = edit.seriesNumber;
+    mod.objectData = ObjectDataString(edit.changes);
+    switch (edit.kind) {
+        case NodeKind::Subject: mod.object = ObjectType::Subject; mod.objectID = edit.subjectID; break;
+        case NodeKind::Study:   mod.object = ObjectType::Study; break;
+        case NodeKind::Series:  mod.object = ObjectType::Series; break;
+        default:
+            emit ObjectUpdated(false, "This kind of object cannot be edited yet.", SnapshotPtr());
+            return;
+    }
+
+    sqrl->Log(QString("Saving changes to %1").arg(edit.title));
+    QString done, m;
+    if (modify().UpdateObjectInPackage(sqrl.get(), mod, done, m)) {
+        sqrl->Log(done);
+        /* folders and node numbers may have changed: drop the cached series images */
+        tempDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/squirrel-gui-XXXXXX");
+        emit ObjectUpdated(true, done, BuildSnapshot(sqrl.get()));
+        return;
+    }
+
+    /* the in-memory database may have been changed before the failure; read
+       the package again so the window shows what the file holds */
+    sqrl->Log("Not saved: " + m);
+    sqrl->Log("Reading the package again");
+    {
+        QMutexLocker lock(&sqrlMutex);
+        const QString pending = sqrl->GetLogBuffer();   /* not yet shown in the log panel */
+        sqrl = std::make_unique<squirrel>(false, true);
+        if (!pending.isEmpty())
+            sqrl->Log(pending.trimmed());
+        sqrl->SetPackagePath(path);
+        sqrl->SetFileMode(FileMode::ExistingPackage);
+        sqrl->SetQuickRead(false);
+    }
+    tempDir = std::make_unique<QTemporaryDir>(QDir::tempPath() + "/squirrel-gui-XXXXXX");
+    if (!sqrl->Read()) {
+        emit ObjectUpdated(false, m + "\n\nThe package could not be read again afterwards.", SnapshotPtr());
+        return;
+    }
+    emit ObjectUpdated(false, m, BuildSnapshot(sqrl.get()));
 }

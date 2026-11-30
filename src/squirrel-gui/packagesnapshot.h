@@ -31,6 +31,11 @@ enum class NodeKind {
     Experiment, Pipeline, GroupAnalysis, DataDictionary
 };
 
+/* node kinds that have an editor */
+inline bool IsEditable(NodeKind k) {
+    return k == NodeKind::Package || k == NodeKind::Subject || k == NodeKind::Study || k == NodeKind::Series;
+}
+
 /* a simple table shown in the details pane (child objects, observations, ...) */
 struct NodeTable {
     QString title;
@@ -101,6 +106,11 @@ struct PackageInfo {
 Q_DECLARE_METATYPE(PackageInfo)
 
 struct PackageSnapshot {
+    /* a key for a node that survives rebuilding the snapshot after an edit
+       (node indices can change when IDs or numbers change) */
+    static QString NodeKey(const PackageNode &n) { return QString("%1:%2:%3").arg(int(n.kind)).arg(n.rowID).arg(n.groupId); }
+    int FindNode(const QString &key) const;
+
     QString path;
     QString name;
     QString dataFormat;

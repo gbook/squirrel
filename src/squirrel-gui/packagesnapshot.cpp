@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 
+#include "partialdate.h"
 #include "squirrel.h"
 
 /* ------------------------------------------------------------ */
@@ -54,12 +55,17 @@ QString PackageSnapshot::StatusSummary() const {
 
 namespace {
 
-QString DateTimeText(const QDateTime &dt) {
-    return dt.isValid() ? dt.toString("yyyy-MM-dd HH:mm:ss") : QString();
+/* dates arrive as PartialDate canonical strings. Partial dates are shown in
+   their short form ("1990", "1990-05") rather than with -00 placeholders */
+QString DateTimeText(const QString &s) {
+    const PartialDate d = PartialDate::FromString(s);
+    if (d.HasTime())
+        return d.ToString();
+    return d.ToIsoString();
 }
 
-QString DateText(const QDateTime &dt) {
-    return dt.isValid() ? dt.toString("yyyy-MM-dd") : QString();
+QString DateText(const QString &s) {
+    return PartialDate::FromString(s).WithoutTime().ToIsoString();
 }
 
 QString CleanName(const QString &s) {
@@ -161,6 +167,14 @@ struct Builder {
 };
 
 } // namespace
+
+/* ------------------------------------------------------------ */
+int PackageSnapshot::FindNode(const QString &key) const {
+    for (int i = 0; i < nodes.size(); i++)
+        if (NodeKey(nodes[i]) == key)
+            return i;
+    return -1;
+}
 
 /* ------------------------------------------------------------ */
 SnapshotPtr BuildSnapshot(squirrel *sqrl) {

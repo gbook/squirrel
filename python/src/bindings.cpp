@@ -54,6 +54,40 @@ template <class T> py::class_<T> bindObject(py::module_ &m, const char *name) {
         .def("error", &T::Error);
 }
 
+// Dates and datetimes are strings in PartialDate's canonical form ("1990-05-17",
+// "1990-00-00" for year only, "2025-01-02 03:04:05"). Getters return that string,
+// or None when unknown. Setters also take datetime.date / datetime.datetime, and
+// any string PartialDate accepts (ISO 8601, including "1990" and "1990-05").
+QString dateFromPython(py::handle v, bool dateOnly) {
+    if (v.is_none())
+        return QString();
+    PartialDate d;
+    auto dt = py::module_::import("datetime");
+    if (py::isinstance<py::str>(v)) {
+        bool ok = true;
+        d = PartialDate::FromString(QString::fromStdString(v.cast<std::string>()), &ok);
+        if (!ok)
+            throw py::value_error("not a date: '" + v.cast<std::string>() + "'. Use YYYY-MM-DD[ HH:MM:SS], YYYY-MM or YYYY");
+    }
+    else if (py::isinstance(v, dt.attr("datetime"))) {
+        d = PartialDate::FromDateTime(QDateTime(QDate(v.attr("year").cast<int>(), v.attr("month").cast<int>(), v.attr("day").cast<int>()),
+                                                QTime(v.attr("hour").cast<int>(), v.attr("minute").cast<int>(), v.attr("second").cast<int>())));
+    }
+    else if (py::isinstance(v, dt.attr("date"))) {
+        d = PartialDate::FromDate(QDate(v.attr("year").cast<int>(), v.attr("month").cast<int>(), v.attr("day").cast<int>()));
+    }
+    else
+        throw py::type_error("expected a str, datetime.date, datetime.datetime, or None");
+    return (dateOnly ? d.WithoutTime() : d).ToString();
+}
+
+template <class C> auto dateGet(QString C::*m) {
+    return [m](const C &o) -> py::object { return (o.*m).isEmpty() ? py::object(py::none()) : py::object(py::cast(o.*m)); };
+}
+template <class C> auto dateSet(QString C::*m, bool dateOnly = false) {
+    return [m, dateOnly](C &o, py::handle v) { o.*m = dateFromPython(v, dateOnly); };
+}
+
 template <class T> void failIfFalse(bool ok, T &s) {
     if (!ok) throw SquirrelError(s.GetLog().toStdString());
 }
@@ -88,7 +122,7 @@ PYBIND11_MODULE(_squirrel, m) {
     bindObject<squirrelSubject>(m, "Subject")
         .def_readwrite("id", &squirrelSubject::ID)
         .def_readwrite("guid", &squirrelSubject::GUID)
-        .def_readwrite("date_of_birth", &squirrelSubject::DateOfBirth)
+        .def_property("date_of_birth", dateGet(&squirrelSubject::DateOfBirth), dateSet(&squirrelSubject::DateOfBirth, true))
         .def_readwrite("sex", &squirrelSubject::Sex)
         .def_readwrite("gender", &squirrelSubject::Gender)
         .def_readwrite("ethnicity1", &squirrelSubject::Ethnicity1)
@@ -107,7 +141,7 @@ PYBIND11_MODULE(_squirrel, m) {
     bindObject<squirrelStudy>(m, "Study")
         .def_readwrite("subject_row_id", &squirrelStudy::subjectRowID)
         .def_readwrite("study_number", &squirrelStudy::StudyNumber)
-        .def_readwrite("datetime", &squirrelStudy::DateTime)
+        .def_property("datetime", dateGet(&squirrelStudy::DateTime), dateSet(&squirrelStudy::DateTime))
         .def_readwrite("description", &squirrelStudy::Description)
         .def_readwrite("equipment", &squirrelStudy::Equipment)
         .def_readwrite("modality", &squirrelStudy::Modality)
@@ -131,7 +165,7 @@ PYBIND11_MODULE(_squirrel, m) {
         .def_readwrite("subject_row_id", &squirrelSeries::subjectRowID)
         .def_readwrite("experiment_row_id", &squirrelSeries::experimentRowID)
         .def_readwrite("series_number", &squirrelSeries::SeriesNumber)
-        .def_readwrite("datetime", &squirrelSeries::DateTime)
+        .def_property("datetime", dateGet(&squirrelSeries::DateTime), dateSet(&squirrelSeries::DateTime))
         .def_readwrite("params", &squirrelSeries::params)
         .def_readwrite("bids_entity", &squirrelSeries::BidsEntity)
         .def_readwrite("bids_suffix", &squirrelSeries::BidsSuffix)
@@ -159,10 +193,10 @@ PYBIND11_MODULE(_squirrel, m) {
     bindObject<squirrelAnalysis>(m, "Analysis")
         .def_readwrite("study_row_id", &squirrelAnalysis::studyRowID)
         .def_readwrite("pipeline_row_id", &squirrelAnalysis::pipelineRowID)
-        .def_readwrite("date_cluster_end", &squirrelAnalysis::DateClusterEnd)
-        .def_readwrite("date_cluster_start", &squirrelAnalysis::DateClusterStart)
-        .def_readwrite("date_end", &squirrelAnalysis::DateEnd)
-        .def_readwrite("date_start", &squirrelAnalysis::DateStart)
+        .def_property("date_cluster_end", dateGet(&squirrelAnalysis::DateClusterEnd), dateSet(&squirrelAnalysis::DateClusterEnd))
+        .def_property("date_cluster_start", dateGet(&squirrelAnalysis::DateClusterStart), dateSet(&squirrelAnalysis::DateClusterStart))
+        .def_property("date_end", dateGet(&squirrelAnalysis::DateEnd), dateSet(&squirrelAnalysis::DateEnd))
+        .def_property("date_start", dateGet(&squirrelAnalysis::DateStart), dateSet(&squirrelAnalysis::DateStart))
         .def_readwrite("analysis_name", &squirrelAnalysis::AnalysisName)
         .def_readwrite("hostname", &squirrelAnalysis::Hostname)
         .def_readwrite("status_message", &squirrelAnalysis::StatusMessage)
@@ -185,7 +219,7 @@ PYBIND11_MODULE(_squirrel, m) {
         .def("virtual_path", &squirrelExperiment::VirtualPath);
 
     bindObject<squirrelPipeline>(m, "Pipeline")
-        .def_readwrite("create_date", &squirrelPipeline::PipelineCreateDate)
+        .def_property("create_date", dateGet(&squirrelPipeline::PipelineCreateDate), dateSet(&squirrelPipeline::PipelineCreateDate))
         .def_readwrite("cluster_engine", &squirrelPipeline::ClusterEngine)
         .def_readwrite("cluster_queue", &squirrelPipeline::ClusterQueue)
         .def_readwrite("cluster_submit_host", &squirrelPipeline::ClusterSubmitHost)
@@ -227,11 +261,11 @@ PYBIND11_MODULE(_squirrel, m) {
 
     bindObject<squirrelObservation>(m, "Observation")
         .def_readwrite("subject_row_id", &squirrelObservation::subjectRowID)
-        .def_readwrite("date_end", &squirrelObservation::DateEnd)
-        .def_readwrite("date_record_create", &squirrelObservation::DateRecordCreate)
-        .def_readwrite("date_record_entry", &squirrelObservation::DateRecordEntry)
-        .def_readwrite("date_record_modify", &squirrelObservation::DateRecordModify)
-        .def_readwrite("date_start", &squirrelObservation::DateStart)
+        .def_property("date_end", dateGet(&squirrelObservation::DateEnd), dateSet(&squirrelObservation::DateEnd))
+        .def_property("date_record_create", dateGet(&squirrelObservation::DateRecordCreate), dateSet(&squirrelObservation::DateRecordCreate))
+        .def_property("date_record_entry", dateGet(&squirrelObservation::DateRecordEntry), dateSet(&squirrelObservation::DateRecordEntry))
+        .def_property("date_record_modify", dateGet(&squirrelObservation::DateRecordModify), dateSet(&squirrelObservation::DateRecordModify))
+        .def_property("date_start", dateGet(&squirrelObservation::DateStart), dateSet(&squirrelObservation::DateStart))
         .def_readwrite("description", &squirrelObservation::Description)
         .def_readwrite("instrument_name", &squirrelObservation::InstrumentName)
         .def_readwrite("name", &squirrelObservation::ObservationName)
@@ -243,11 +277,11 @@ PYBIND11_MODULE(_squirrel, m) {
 
     bindObject<squirrelIntervention>(m, "Intervention")
         .def_readwrite("subject_row_id", &squirrelIntervention::subjectRowID)
-        .def_readwrite("date_end", &squirrelIntervention::DateEnd)
-        .def_readwrite("date_record_create", &squirrelIntervention::DateRecordCreate)
-        .def_readwrite("date_record_entry", &squirrelIntervention::DateRecordEntry)
-        .def_readwrite("date_record_modify", &squirrelIntervention::DateRecordModify)
-        .def_readwrite("date_start", &squirrelIntervention::DateStart)
+        .def_property("date_end", dateGet(&squirrelIntervention::DateEnd), dateSet(&squirrelIntervention::DateEnd))
+        .def_property("date_record_create", dateGet(&squirrelIntervention::DateRecordCreate), dateSet(&squirrelIntervention::DateRecordCreate))
+        .def_property("date_record_entry", dateGet(&squirrelIntervention::DateRecordEntry), dateSet(&squirrelIntervention::DateRecordEntry))
+        .def_property("date_record_modify", dateGet(&squirrelIntervention::DateRecordModify), dateSet(&squirrelIntervention::DateRecordModify))
+        .def_property("date_start", dateGet(&squirrelIntervention::DateStart), dateSet(&squirrelIntervention::DateStart))
         .def_readwrite("administration_route", &squirrelIntervention::AdministrationRoute)
         .def_readwrite("description", &squirrelIntervention::Description)
         .def_readwrite("dose_frequency", &squirrelIntervention::DoseFrequency)
@@ -262,7 +296,7 @@ PYBIND11_MODULE(_squirrel, m) {
 
     bindObject<squirrelGroupAnalysis>(m, "GroupAnalysis")
         .def_readwrite("name", &squirrelGroupAnalysis::GroupAnalysisName)
-        .def_readwrite("datetime", &squirrelGroupAnalysis::DateTime)
+        .def_property("datetime", dateGet(&squirrelGroupAnalysis::DateTime), dateSet(&squirrelGroupAnalysis::DateTime))
         .def_readwrite("description", &squirrelGroupAnalysis::Description)
         .def_readwrite("notes", &squirrelGroupAnalysis::Notes)
         .def_readwrite("file_count", &squirrelGroupAnalysis::FileCount)
@@ -298,7 +332,7 @@ PYBIND11_MODULE(_squirrel, m) {
         // package header fields
         .def_readwrite("name", &squirrel::PackageName)
         .def_readwrite("description", &squirrel::Description)
-        .def_readwrite("datetime", &squirrel::Datetime)
+        .def_property("datetime", dateGet(&squirrel::Datetime), dateSet(&squirrel::Datetime))
         .def_readwrite("changes", &squirrel::Changes)
         .def_readwrite("data_format", &squirrel::DataFormat)
         .def_readwrite("license", &squirrel::License)
@@ -383,6 +417,10 @@ PYBIND11_MODULE(_squirrel, m) {
         .def("find_pipeline", &squirrel::FindPipeline, py::arg("name"), py::arg("version") = -1)
         .def("find_group_analysis", &squirrel::FindGroupAnalysis, py::arg("name"))
         .def("find_data_dictionary", &squirrel::FindDataDictionary, py::arg("name"))
-        .def("find_observation", &squirrel::FindObservation, py::arg("subject_id"), py::arg("name"), py::arg("date_start"))
-        .def("find_intervention", &squirrel::FindIntervention, py::arg("subject_id"), py::arg("name"), py::arg("date_start"));
+        .def("find_observation", [](squirrel &s, QString subjectID, QString name, py::handle date) {
+            return s.FindObservation(subjectID, name, dateFromPython(date, false));
+        }, py::arg("subject_id"), py::arg("name"), py::arg("date_start"))
+        .def("find_intervention", [](squirrel &s, QString subjectID, QString name, py::handle date) {
+            return s.FindIntervention(subjectID, name, dateFromPython(date, false));
+        }, py::arg("subject_id"), py::arg("name"), py::arg("date_start"));
 }

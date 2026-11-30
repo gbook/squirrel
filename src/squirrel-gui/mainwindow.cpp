@@ -39,6 +39,7 @@
 
 #include "detailspane.h"
 #include "editpackagedialog.h"
+#include "objecteditdialog.h"
 #include "extractdialog.h"
 #include "icons.h"
 #include "loadingdialog.h"
@@ -105,12 +106,16 @@ void MainWindow::StartWorker() {
         statusBar()->showMessage(ok ? msg : "Extract failed", 8000);
     });
     connect(worker, &PackageWorker::PackageUpdated, this, &MainWindow::OnPackageUpdated);
+    connect(worker, &PackageWorker::ObjectEditReady, this, &MainWindow::OnObjectEditReady);
+    connect(worker, &PackageWorker::ObjectEditFailed, this, [this](const QString &msg) {
+        editLoading = false;
+        statusBar()->clearMessage();
+        UpdateActions();
+        QMessageBox::warning(this, "Edit", msg);
+    });
+    connect(worker, &PackageWorker::ObjectUpdated, this, &MainWindow::OnObjectUpdated);
     connect(worker, &PackageWorker::UpdateFailed, this, [this](const QString &msg) {
-        PollLog();
-        logTimer->stop();
-        if (savingDialog)
-            savingDialog->accept();
-        savingDialog = nullptr;   /* accept() deletes it later; it no longer counts as saving */
+        FinishSaving();
         statusBar()->showMessage("The package information was not saved", 8000);
         UpdateActions();
         QMessageBox::warning(this, "Edit package information", msg);
@@ -156,6 +161,11 @@ void MainWindow::BuildActions() {
     editPackageAction->setToolTip("Edit the package name, description, license, README, changes and notes");
     connect(editPackageAction, &QAction::triggered, this, [this]() { EditPackageInfo(); });
 
+    editSelectedAction = new QAction(Icons::Edit(), "Edit selected…", this);
+    editSelectedAction->setShortcut(QKeySequence(Qt::Key_F2));
+    editSelectedAction->setToolTip("Edit the selected package, subject, study or series (F2)");
+    connect(editSelectedAction, &QAction::triggered, this, [this]() { EditNode(SelectedNode()); });
+
     quitAction = new QAction("Quit", this);
     quitAction->setShortcut(QKeySequence("Ctrl+Q"));
     connect(quitAction, &QAction::triggered, qApp, &QApplication::closeAllWindows);
@@ -199,6 +209,7 @@ void MainWindow::BuildMenus() {
     file->addAction(quitAction);
 
     QMenu *edit = menuBar()->addMenu("&Edit");
+    edit->addAction(editSelectedAction);
     edit->addAction(editPackageAction);
 
     QMenu *view = menuBar()->addMenu("&View");
@@ -317,7 +328,7 @@ void MainWindow::BuildCentral() {
     connect(tree, &QTreeView::customContextMenuRequested, this, &MainWindow::ShowTreeMenu);
     connect(details, &DetailsPane::NodeActivated, this, &MainWindow::SelectNode);
     connect(details, &DetailsPane::ExtractRequested, this, &MainWindow::StartExtract);
-    connect(details, &DetailsPane::EditPackageRequested, this, &MainWindow::EditPackageInfo);
+    connect(details, &DetailsPane::EditRequested, this, &MainWindow::EditNode);
     connect(details, &DetailsPane::FilesNeeded, this, [this](int node, const QString &vp) {
         QMetaObject::invokeMethod(worker, "ListFiles", Qt::QueuedConnection, Q_ARG(int, node), Q_ARG(QString, vp));
     });
@@ -534,9 +545,10 @@ void MainWindow::ShowTreeMenu(const QPoint &pos) {
     if (n.kind == NodeKind::Series)
         showImage = menu.addAction("Show image");
     QAction *editInfo = nullptr;
-    if (n.kind == NodeKind::Package) {
-        editInfo = menu.addAction(Icons::Edit(), "Edit package information…");
-        editInfo->setEnabled(editPackageAction->isEnabled());
+    if (IsEditable(n.kind)) {
+        const QString what = n.kind == NodeKind::Package ? "package information" : n.kind == NodeKind::Subject ? "subject" : n.kind == NodeKind::Study ? "study" : "series";
+        editInfo = menu.addAction(Icons::Edit(), QString("Edit %1…").arg(what));
+        editInfo->setEnabled(snap->writable && !Busy());
     }
     menu.addSeparator();
     QAction *copyName = menu.addAction("Copy name");
@@ -555,7 +567,7 @@ void MainWindow::ShowTreeMenu(const QPoint &pos) {
     if (chosen == extract)
         StartExtract(node);
     else if (chosen == editInfo)
-        EditPackageInfo();
+        EditNode(node);
     else if (chosen == showImage) {
         SelectNode(node);
         details->ShowImageTab();
@@ -600,7 +612,7 @@ void MainWindow::StartExtract(int node) {
 
 /* ------------------------------------------------------------ */
 void MainWindow::EditPackageInfo(const QString &startTab) {
-    if (!snap || savingDialog)
+    if (!snap || Busy())
         return;
     if (!snap->writable) {
         QMessageBox::information(this, "Edit package information",
@@ -617,20 +629,12 @@ void MainWindow::EditPackageInfo(const QString &startTab) {
     /* the archive is rewritten in place; it cannot be stopped part way */
     logView->appendPlainText(QString("%1  Saving package information to %2").arg(QTime::currentTime().toString("HH:mm:ss"), QDir::toNativeSeparators(snap->path)));
     statusBar()->showMessage("Saving package information…");
-    savingDialog = new LoadingDialog(QDir::toNativeSeparators(snap->path), this, "Saving package", "Writing…", false);
-    savingDialog->setAttribute(Qt::WA_DeleteOnClose);
-    savingDialog->show();
-    UpdateActions();
-    logTimer->start();
+    ShowSaving();
     QMetaObject::invokeMethod(worker, "UpdatePackageInfo", Qt::QueuedConnection, Q_ARG(PackageInfo, info));
 }
 
 void MainWindow::OnPackageUpdated(SnapshotPtr s) {
-    PollLog();
-    logTimer->stop();
-    if (savingDialog)
-        savingDialog->accept();
-    savingDialog = nullptr;
+    FinishSaving();
 
     /* only package-level fields changed, so the tree keeps its shape: update
        the root item in place, keeping the user's expansion and selection */
@@ -645,6 +649,132 @@ void MainWindow::OnPackageUpdated(SnapshotPtr s) {
                          QDateTime::currentDateTime()});
     statusBar()->showMessage("Package information saved", 8000);
     UpdateActions();
+}
+
+/* ------------------------------------------------------------ */
+bool MainWindow::Busy() const {
+    return editLoading || !savingDialog.isNull();
+}
+
+void MainWindow::ShowSaving() {
+    savingDialog = new LoadingDialog(QDir::toNativeSeparators(snap->path), this, "Saving package", "Writing…", false);
+    savingDialog->setAttribute(Qt::WA_DeleteOnClose);
+    savingDialog->show();
+    UpdateActions();
+    logTimer->start();
+}
+
+void MainWindow::FinishSaving() {
+    PollLog();
+    logTimer->stop();
+    if (savingDialog)
+        savingDialog->accept();
+    savingDialog = nullptr;   /* accept() deletes it later; it no longer counts as saving */
+}
+
+/* package: the package dialog; subject/study/series: ask the worker for the
+   object's current values, then OnObjectEditReady() shows the dialog */
+void MainWindow::EditNode(int node, const QString &startTab) {
+    if (!snap || node < 0 || node >= snap->nodes.size() || Busy())
+        return;
+    const PackageNode &n = snap->nodes[node];
+    if (!IsEditable(n.kind))
+        return;
+    if (n.kind == NodeKind::Package) {
+        EditPackageInfo(startTab);
+        return;
+    }
+    if (!snap->writable) {
+        QMessageBox::information(this, "Edit", QString("%1 is read-only, so it cannot be edited.").arg(QDir::toNativeSeparators(snap->path)));
+        return;
+    }
+    ObjectEdit req;
+    req.node = node;
+    req.kind = n.kind;
+    req.rowID = n.rowID;
+    editLoading = true;
+    UpdateActions();
+    statusBar()->showMessage("Loading " + n.title + "…");
+    QMetaObject::invokeMethod(worker, "LoadObjectForEdit", Qt::QueuedConnection, Q_ARG(ObjectEdit, req));
+}
+
+void MainWindow::OnObjectEditReady(const ObjectEdit &e) {
+    editLoading = false;
+    statusBar()->clearMessage();
+    UpdateActions();
+    if (!snap)
+        return;
+    ObjectEditDialog dlg(e, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const ObjectEdit result = dlg.Result();
+    if (result.changes.isEmpty())
+        return;
+
+    savingKey = (result.node >= 0 && result.node < snap->nodes.size()) ? PackageSnapshot::NodeKey(snap->nodes[result.node]) : QString();
+    QStringList keys;
+    for (const auto &kv : result.changes)
+        keys << kv.first;
+    logView->appendPlainText(QString("%1  Saving %2 (%3)").arg(QTime::currentTime().toString("HH:mm:ss"), result.title, keys.join(", ")));
+    statusBar()->showMessage("Saving " + result.title + "…");
+    ShowSaving();
+    QMetaObject::invokeMethod(worker, "UpdateObject", Qt::QueuedConnection, Q_ARG(ObjectEdit, result));
+}
+
+/* IDs and numbers may have changed, so the tree is rebuilt from the new
+   snapshot. Expanded nodes and the selection are carried over by NodeKey,
+   which does not depend on node indices. */
+void MainWindow::OnObjectUpdated(bool ok, const QString &message, SnapshotPtr s) {
+    FinishSaving();
+
+    if (!s) {
+        UpdateActions();
+        QMessageBox::warning(this, "Edit", message + "\n\nThe package will be closed.");
+        ClosePackage();
+        return;
+    }
+
+    QStringList expanded;
+    std::function<void(const QModelIndex &)> collect = [&](const QModelIndex &parent) {
+        for (int r = 0; r < proxy->rowCount(parent); r++) {
+            const QModelIndex i = proxy->index(r, 0, parent);
+            if (tree->isExpanded(i)) {
+                const int nd = model->data(proxy->mapToSource(i), NodeRole).toInt();
+                expanded << PackageSnapshot::NodeKey(snap->nodes[nd]);
+                collect(i);
+            }
+        }
+    };
+    collect(QModelIndex());
+    const int selected = SelectedNode();
+    const QString selectedKey = selected >= 0 ? PackageSnapshot::NodeKey(snap->nodes[selected]) : QString();
+    const QString filterText = filter->text();
+
+    snap = s;
+    details->SetSnapshot(snap);
+    PopulateTree();
+    tree->collapseAll();
+    for (const QString &key : expanded) {
+        const int nd = snap->FindNode(key);
+        if (nd < 0)
+            continue;
+        const QModelIndexList found = model->match(model->index(0, 0), NodeRole, nd, 1, Qt::MatchExactly | Qt::MatchRecursive);
+        if (!found.isEmpty())
+            tree->expand(proxy->mapFromSource(found.first()));
+    }
+    if (!filterText.isEmpty())
+        proxy->setFilterFixedString(filterText);
+    int target = snap->FindNode(savingKey.isEmpty() ? selectedKey : savingKey);
+    SelectNode(target >= 0 ? target : 0);
+    statusCounts->setText(snap->StatusSummary());
+    UpdateActions();
+
+    if (ok)
+        statusBar()->showMessage(message, 8000);
+    else {
+        statusBar()->showMessage("The changes were not saved", 8000);
+        QMessageBox::warning(this, "Edit", "The changes were not saved.\n\n" + message);
+    }
 }
 
 /* ------------------------------------------------------------ */
@@ -682,9 +812,11 @@ void MainWindow::UpdateRecentMenu() {
 
 void MainWindow::UpdateActions() {
     const bool open = !snap.isNull();
-    const bool saving = !savingDialog.isNull();
-    editPackageAction->setEnabled(open && !saving && snap->writable);
-    closeAction->setEnabled(open && !saving);
+    const bool busy = Busy();
+    const int selectedNode = SelectedNode();
+    editPackageAction->setEnabled(open && !busy && snap->writable);
+    editSelectedAction->setEnabled(open && !busy && snap->writable && selectedNode >= 0 && IsEditable(snap->nodes[selectedNode].kind));
+    closeAction->setEnabled(open && !savingDialog);
     validateAction->setEnabled(open);
     infoAction->setEnabled(open);
     filter->setEnabled(open);
@@ -706,6 +838,7 @@ void MainWindow::SetTheme(const QString &name) {
             mw->infoAction->setIcon(Icons::Info());
             mw->extractAction->setIcon(Icons::Extract());
             mw->editPackageAction->setIcon(Icons::Edit());
+            mw->editSelectedAction->setIcon(Icons::Edit());
             mw->details->RefreshIcons();
             const int sel = mw->SelectedNode();
             mw->PopulateTree();

@@ -216,13 +216,26 @@ print(pkg.count_studies(subject.row_id))                    # studies for one su
 
 ### Dates
 
-Dates come back as standard Python `datetime.date` and `datetime.datetime` objects, and you
-can pass the same kinds of values in. A missing date is `None`.
+Dates can be partly known (for example only the year, after anonymization), so they come back
+as strings: `"1990-05-17"`, `"1990-05-00"` (year and month), `"1990-00-00"` (year only), or
+`"2025-03-01 09:30:00"` for a datetime. When the time is unknown it is left off. A missing date is
+`None`.
+
+You can set a date from a `datetime.date`, a `datetime.datetime`, or a string in any of those
+forms or ISO 8601 (`"1990"`, `"1990-05"`, `"2025-03-01T09:30"`). An invalid date raises
+`ValueError`. A date of birth never has a time.
 
 ```python
 import datetime
-print(subject.date_of_birth.year)
+print(subject.date_of_birth)                 # "1990-05-17"
+year = int(subject.date_of_birth[:4])
 study.datetime = datetime.datetime(2025, 3, 1, 9, 30)
+subject.date_of_birth = "1990"               # stored as "1990-00-00"
+
+# a full date as a datetime.date
+d = subject.date_of_birth
+if d and not d.endswith("-00"):
+    dob = datetime.date.fromisoformat(d)
 ```
 
 ## Creating a package

@@ -65,6 +65,12 @@ private:
     void StartExtract(int node);
     void EditPackageInfo(const QString &startTab = QString());
     void OnPackageUpdated(SnapshotPtr snapshot);
+    void EditNode(int node, const QString &startTab = QString());
+    void OnObjectEditReady(const ObjectEdit &edit);
+    void OnObjectUpdated(bool ok, const QString &message, SnapshotPtr snapshot);
+    void ShowSaving();
+    void FinishSaving();
+    bool Busy() const;                      /* loading an editor or saving */
     void PollLog();
     void UpdateRecentMenu();
     void UpdateActions();
@@ -80,6 +86,8 @@ private:
     QPointer<LoadingDialog> loadingDialog;
     QPointer<ExtractDialog> extractDialog;
     QPointer<LoadingDialog> savingDialog;
+    bool editLoading = false;               /* waiting for the worker to load an object for editing */
+    QString savingKey;                      /* NodeKey of the object being saved, to select it afterwards */
 
     SnapshotPtr snap;
 
@@ -100,7 +108,7 @@ private:
 
     /* actions */
     QAction *openAction, *closeAction, *extractAction, *quitAction;
-    QAction *editPackageAction;
+    QAction *editPackageAction, *editSelectedAction;
     QAction *validateAction, *infoAction, *treeAction, *aboutAction;
     QActionGroup *themeGroup;
     QMenu *recentMenu;

@@ -3,12 +3,14 @@
   Right-hand side of the main window: breadcrumb, title, Extract button and the
   tabs for the selected object.
 
-    package          Overview, README, Changes, Notes (and an Edit button)
+    package          Overview, README, Changes, Notes
     group            Overview
     subject          Overview, Observations, Interventions
     study            Overview, Analyses
     series           Overview, Image, Parameters, Files
     experiment etc.  Overview
+
+  Package, subject, study and series show an Edit button.
 
   The Files and Image tabs load on demand through the package worker
   (FilesNeeded / ImagesNeeded); MainWindow passes the results back.
@@ -50,7 +52,7 @@ public:
 signals:
     void NodeActivated(int node);
     void ExtractRequested(int node);
-    void EditPackageRequested(const QString &tabId);
+    void EditRequested(int node, const QString &tabId);
     void FilesNeeded(int node, const QString &virtualPath);
     void ImagesNeeded(int node, const QString &virtualPath);
 

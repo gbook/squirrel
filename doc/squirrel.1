@@ -428,6 +428,16 @@ Used with
 Randomly assign new IDs instead of sorting subjects ascending before
 renumbering. Used with
 .BR renumber .
+.TP
+.BI \-\-phidates " year|remove"
+What
+.B removephi
+does to patient dates (date of birth, study and series datetimes, and all
+observation and intervention dates):
+.B year
+(the default) keeps only the year and drops the time;
+.B remove
+blanks them. Analysis, pipeline, group analysis and package dates are kept.
 .RE
 .PP
 .B The squirrel.db read cache
@@ -475,6 +485,8 @@ squirrel modify study.sqrl --operation remove --object series \\
 squirrel modify study.sqrl --operation splitbymodality
 
 squirrel modify study.sqrl --operation removephi
+
+squirrel modify study.sqrl --operation removephi --phidates remove
 
 squirrel modify study.sqrl --operation renumber
 

@@ -38,6 +38,7 @@ add_library(squirrellib STATIC
     squirrelStudy.cpp
     squirrelSubject.cpp
     utils.cpp
+    partialdate.cpp
 
     bids.h
     convert.h
@@ -62,6 +63,7 @@ add_library(squirrellib STATIC
     squirrelTypes.h
     squirrelVersion.h
     utils.h
+    partialdate.h
 )
 set_target_properties(squirrellib PROPERTIES OUTPUT_NAME squirrel)
 

@@ -230,9 +230,28 @@ qint64 FindStudy(QString subjectID, int studyNum);
 qint64 FindSeries(QString subjectID, int studyNum, int seriesNum);
 qint64 FindSeriesByUID(QString seriesUID);   // also FindStudyByUID()
 qint64 FindPipeline(QString name, int version = -1);
+qint64 FindObservation(QString subjectID, QString name, QString dateStart);  // also FindIntervention()
 ```
 
-A negative return from any `Find*` means "not found".
+A negative return from any `Find*` means "not found". Observations and interventions can
+share a name and start date (after anonymization dates are year-only), so those two return
+the first match by `SequenceNumber`, the order the rows were added within the subject.
+
+**Dates** are `QString` members, not `QDate`/`QDateTime`, because they can be partly known:
+`DateOfBirth`, the `DateTime` of studies, series and group analyses, every `Date*` member of
+observations, interventions and analyses, `PipelineCreateDate`, and the package `Datetime`.
+They always hold the canonical form from `PartialDate` (`partialdate.h`): `"1990-05-17"`,
+`"1990-05-00"` (year and month), `"1990-00-00"` (year only), `"2025-03-14 09:26:53"`, or
+empty when unknown. A time is only present with a full date. Use `PartialDate` to set,
+check or take apart a date instead of parsing the string yourself:
+
+```cpp
+subject.DateOfBirth = PartialDate::Normalize("1990-05");        // "1990-05-00"
+bool ok = PartialDate::IsValidString(input);                    // ISO 8601, YYYYMMDD, ... accepted
+PartialDate d = PartialDate::FromString(study.DateTime);
+if (d.IsFullDate()) { QDateTime dt = d.ToDateTime(); }
+study.DateTime = d.YearOnly().ToString();                        // "2025-00-00"
+```
 
 **Counts and sizes:** `GetObjectCount(ObjectType)`, `GetFileCount()`, `GetUnzipSize()`,
 `GetFreeDiskSpace()`.
@@ -269,10 +288,9 @@ Other operations go through a `modification` struct (`squirrelTypes.h`), where
 `renumber`:
 
 ```cpp
-modification mod_;
+modification mod_{};
 mod_.operation = "removephi";
-mod_.object    = ObjectType::Subject;
-mod_.objectID  = "S0001";
+mod_.phiDates  = "year";      // patient dates keep only the year (default); "remove" blanks them
 
 modify().DoModify("/data/study.sqrl", mod_, m);
 ```

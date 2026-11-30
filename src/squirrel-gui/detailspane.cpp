@@ -173,7 +173,10 @@ DetailsPane::DetailsPane(QWidget *parent) : QWidget(parent) {
         if (node >= 0)
             emit ExtractRequested(node);
     });
-    connect(editButton, &QPushButton::clicked, this, [this]() { emit EditPackageRequested(CurrentTabId()); });
+    connect(editButton, &QPushButton::clicked, this, [this]() {
+        if (node >= 0)
+            emit EditRequested(node, CurrentTabId());
+    });
     editButton->hide();
 }
 
@@ -308,10 +311,14 @@ void DetailsPane::ShowNode(int n) {
     title->setText(pn.title);
     subtitle->setText(pn.subtitle);
     extractButton->setEnabled(pn.extract.possible);
-    editButton->setVisible(pn.kind == NodeKind::Package);
+    editButton->setVisible(IsEditable(pn.kind));
     editButton->setEnabled(snap->writable);
-    editButton->setToolTip(snap->writable ? "Edit the package name, description, license, README, changes and notes"
-                                          : "The package file is read-only, so it cannot be edited.");
+    if (!snap->writable)
+        editButton->setToolTip("The package file is read-only, so it cannot be edited.");
+    else if (pn.kind == NodeKind::Package)
+        editButton->setToolTip("Edit the package name, description, license, README, changes and notes");
+    else
+        editButton->setToolTip("Edit this object's information (F2)");
 
     ClearTabs();
     tabs->blockSignals(true);
