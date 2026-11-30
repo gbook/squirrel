@@ -7,6 +7,13 @@ LIBDIR=$PACKAGE/lib/x86_64-linux-gnu/
 BINDIR=$PACKAGE/usr/local/bin/
 DEBDIR=$PACKAGE/DEBIAN
 
+# squirrel can't open packages without the 7-Zip library it loads at runtime,
+# so refuse to build a .deb without it
+if [ ! -f "$SRCBINDIR/7z.so" ]; then
+    echo "ERROR: $SRCBINDIR/7z.so not found. Rebuild squirrel (the CMake build produces it) before packaging"
+    exit 1
+fi
+
 mkdir -p $LIBDIR
 mkdir -p $BINDIR
 mkdir -p $DEBDIR

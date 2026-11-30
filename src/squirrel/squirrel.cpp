@@ -117,7 +117,7 @@ squirrel::squirrel(bool dbg, bool q)
     Debug(QString("Open file limit (RLIMIT_NOFILE soft) is [%1]").arg(nofile), __FUNCTION__);
 
     if (!DatabaseConnect()) {
-        Log("Error connecting to database. Unable to initilize squirrel library");
+        Log("Error connecting to database. Unable to initialize squirrel library");
         isValid = false;
     }
 
@@ -127,8 +127,11 @@ squirrel::squirrel(bool dbg, bool q)
     }
 
     if (!Get7zipLibPath()) {
-        Log("7-zip library not found. Unable to initilize squirrel library");
-        utils::Print(QString("7-zip library not found. Unable to initilize squirrel library"));
+        /* Get7zipLibPath() logged the paths it searched; Log() alone is easy to
+           miss, so print that too */
+        utils::Print("7-zip library (7z.so/7z.dll) not found. Unable to initialize squirrel library");
+        utils::Print("    Searched: " + p7zipSearchedPaths.join(", "));
+        utils::Print("    Set SQUIRREL_7ZIP_LIB to the full path of a modern (23.01+) 7-Zip library to override");
         isValid = false;
     }
 
@@ -216,7 +219,8 @@ bool squirrel::Get7zipLibPath() {
         }
     }
 
-    Log("7-zip library not found. Searched: SQUIRREL_7ZIP_LIB, " + candidates.join(", "));
+    p7zipSearchedPaths = QStringList{"$SQUIRREL_7ZIP_LIB"} + candidates;
+    Log("7-zip library not found. Searched: " + p7zipSearchedPaths.join(", "));
     return false;
 }
 
@@ -586,6 +590,14 @@ bool squirrel::ReadEmbeddedDatabase() {
 bool squirrel::Read() {
 
     Log(QString("Reading squirrel file [%1]").arg(GetPackagePath()));
+
+    /* The constructor already printed why (e.g. 7-zip library not found).
+       Nothing below can succeed without it, so stop here instead of piling
+       on misleading follow-on errors */
+    if (!isValid) {
+        utils::Print("Squirrel library did not initialize. Not reading package");
+        return false;
+    }
     //utils::Print(QString("Reading squirrel file [%1]").arg(GetPackagePath()), __FUNCTION__);
 
     /* check if file exists */

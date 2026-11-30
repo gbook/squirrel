@@ -53,7 +53,7 @@ mkdir -p "$OUTDIR" "$LOGDIR"
 # Start from an empty set of installers so OUTDIR holds only this run's output.
 # Logs are versioned and kept.
 echo "Removing old installers from $OUTDIR..."
-find "$OUTDIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.whl' \) -print -delete
+find "$OUTDIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.whl' -o -name '*.missing-7z' \) -print -delete
 
 # Log file for a target, versioned so earlier runs are kept.
 logfile() {   # $1 = target name
@@ -72,6 +72,26 @@ start_log() {   # $1 = target name
     } > "$log"
 }
 
+# squirrel cannot open any package without the 7-Zip library (7z.so), which the
+# installers ship next to the binary. 2026.11.538's rpms went out without it, so
+# every package is checked here; one that is missing it is renamed to
+# <file>.missing-7z (so it can't be mistaken for a release) and the target fails.
+# The rpm check runs inside the distro (rpm -qlp), since rpm isn't on this host.
+check_7z() {   # $1 = .deb or .whl file
+    local f="$1" list
+    case "$f" in
+        *.deb) list=$(dpkg-deb -c "$f") ;;
+        *.whl) list=$(unzip -Z1 "$f") ;;
+        *)     echo "ERROR: check_7z: unknown package type $f"; return 1 ;;
+    esac
+    if ! grep -q '/7z\.so$' <<< "$list"; then
+        echo "ERROR: $(basename "$f") does not contain 7z.so. Renamed to $(basename "$f").missing-7z"
+        mv "$f" "$f.missing-7z"
+        return 1
+    fi
+    echo "Verified: $(basename "$f") contains 7z.so"
+}
+
 echo "Mounting source at $SHARED (shared across all WSL2 distros)..."
 sudo mkdir -p $SHARED
 sudo mount --bind "$SRCDIR" $SHARED
@@ -82,7 +102,8 @@ collect_deb() {   # $1 = distro tag
     local tag="$1"
     if [ -f "$SRCDIR/$DEB_PACKAGE.deb" ]; then
         mv -v "$SRCDIR/$DEB_PACKAGE.deb" "$OUTDIR/${DEB_PACKAGE}_${tag}.deb"
-        return 0
+        check_7z "$OUTDIR/${DEB_PACKAGE}_${tag}.deb"
+        return
     fi
     echo "WARNING: expected $DEB_PACKAGE.deb was not produced for $tag"
     return 1
@@ -141,6 +162,9 @@ for ENTRY in "${INSTALLERS[@]}"; do
             # the filenames distinct, so no manual rename is needed.
             wsl.exe -d "$DISTRO" -- bash -c \
                 "cd $SHARED && PATH=$CLEANPATH bash createInstallerRHEL.sh && \
+                 { rpm -qlp ~/rpmbuild/RPMS/x86_64/squirrel-*.rpm | grep -q '/7z\.so\$' || \
+                   { echo 'ERROR: rpm does not contain 7z.so, not collecting it'; false; }; } && \
+                 echo 'Verified: rpm contains 7z.so' && \
                  mkdir -p $SHARED/installers && \
                  cp -v ~/rpmbuild/RPMS/x86_64/squirrel-*.rpm $SHARED/installers/" \
                 2>&1 | tee -a "$LOG"
@@ -172,7 +196,14 @@ elif ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1;
     RESULTS[Python-wheels]="SKIPPED (no docker/podman)"
 else
     rm -rf python/wheelhouse
-    { bash python/packaging/build-wheels.sh && cp -v python/wheelhouse/*.whl "$OUTDIR/"; } \
+    check_wheels() {   # check every collected wheel; fail if any is missing 7z.so
+        local w rc=0
+        for w in python/wheelhouse/*.whl; do
+            check_7z "$OUTDIR/$(basename "$w")" || rc=1
+        done
+        return $rc
+    }
+    { bash python/packaging/build-wheels.sh && cp -v python/wheelhouse/*.whl "$OUTDIR/" && check_wheels; } \
         2>&1 | tee -a "${LOGS[Python-wheels]}"
     if [ "${PIPESTATUS[0]}" -eq 0 ]; then
         RESULTS[Python-wheels]="SUCCESS"

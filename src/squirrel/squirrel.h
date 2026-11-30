@@ -280,6 +280,7 @@ private:
     int lastLoggedProgressPct = -1; /* last whole percent written to the log, to throttle progress lines */
     QString logfile;
     QString p7zipLibPath;
+    QStringList p7zipSearchedPaths; /*!< locations Get7zipLibPath() tried, for the error message */
     QString packagePath;
     QString systemTempDir;
     QString workingDir;
