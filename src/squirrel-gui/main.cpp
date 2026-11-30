@@ -47,6 +47,7 @@ int main(int argc, char *argv[]) {
     qRegisterMetaType<SnapshotPtr>("SnapshotPtr");
     qRegisterMetaType<ExtractRequest>("ExtractRequest");
     qRegisterMetaType<SliceList>("SliceList");
+    qRegisterMetaType<PackageInfo>("PackageInfo");
 
     RegisterDicomCodecs();
     Theme::Apply(Theme::ModeFromString(Settings::ThemeName()));

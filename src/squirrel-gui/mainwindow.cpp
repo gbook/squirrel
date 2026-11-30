@@ -38,6 +38,7 @@
 #include <functional>
 
 #include "detailspane.h"
+#include "editpackagedialog.h"
 #include "extractdialog.h"
 #include "icons.h"
 #include "loadingdialog.h"
@@ -103,6 +104,17 @@ void MainWindow::StartWorker() {
         logTimer->stop();
         statusBar()->showMessage(ok ? msg : "Extract failed", 8000);
     });
+    connect(worker, &PackageWorker::PackageUpdated, this, &MainWindow::OnPackageUpdated);
+    connect(worker, &PackageWorker::UpdateFailed, this, [this](const QString &msg) {
+        PollLog();
+        logTimer->stop();
+        if (savingDialog)
+            savingDialog->accept();
+        savingDialog = nullptr;   /* accept() deletes it later; it no longer counts as saving */
+        statusBar()->showMessage("The package information was not saved", 8000);
+        UpdateActions();
+        QMessageBox::warning(this, "Edit package information", msg);
+    });
     connect(worker, &PackageWorker::Validated, this, [this](bool ok, const QString &msg) {
         PollLog();
         validateAction->setEnabled(true);
@@ -139,6 +151,10 @@ void MainWindow::BuildActions() {
     extractAction = new QAction(Icons::Extract(), "Extract selected to…", this);
     extractAction->setShortcut(QKeySequence("Ctrl+E"));
     connect(extractAction, &QAction::triggered, this, [this]() { StartExtract(SelectedNode()); });
+
+    editPackageAction = new QAction(Icons::Edit(), "Edit package information…", this);
+    editPackageAction->setToolTip("Edit the package name, description, license, README, changes and notes");
+    connect(editPackageAction, &QAction::triggered, this, [this]() { EditPackageInfo(); });
 
     quitAction = new QAction("Quit", this);
     quitAction->setShortcut(QKeySequence("Ctrl+Q"));
@@ -181,6 +197,9 @@ void MainWindow::BuildMenus() {
     file->addAction(extractAction);
     file->addSeparator();
     file->addAction(quitAction);
+
+    QMenu *edit = menuBar()->addMenu("&Edit");
+    edit->addAction(editPackageAction);
 
     QMenu *view = menuBar()->addMenu("&View");
     view->addAction(treeAction);
@@ -298,6 +317,7 @@ void MainWindow::BuildCentral() {
     connect(tree, &QTreeView::customContextMenuRequested, this, &MainWindow::ShowTreeMenu);
     connect(details, &DetailsPane::NodeActivated, this, &MainWindow::SelectNode);
     connect(details, &DetailsPane::ExtractRequested, this, &MainWindow::StartExtract);
+    connect(details, &DetailsPane::EditPackageRequested, this, &MainWindow::EditPackageInfo);
     connect(details, &DetailsPane::FilesNeeded, this, [this](int node, const QString &vp) {
         QMetaObject::invokeMethod(worker, "ListFiles", Qt::QueuedConnection, Q_ARG(int, node), Q_ARG(QString, vp));
     });
@@ -513,6 +533,11 @@ void MainWindow::ShowTreeMenu(const QPoint &pos) {
     QAction *showImage = nullptr;
     if (n.kind == NodeKind::Series)
         showImage = menu.addAction("Show image");
+    QAction *editInfo = nullptr;
+    if (n.kind == NodeKind::Package) {
+        editInfo = menu.addAction(Icons::Edit(), "Edit package information…");
+        editInfo->setEnabled(editPackageAction->isEnabled());
+    }
     menu.addSeparator();
     QAction *copyName = menu.addAction("Copy name");
     QAction *copyPath = menu.addAction("Copy path in package");
@@ -529,6 +554,8 @@ void MainWindow::ShowTreeMenu(const QPoint &pos) {
         return;
     if (chosen == extract)
         StartExtract(node);
+    else if (chosen == editInfo)
+        EditPackageInfo();
     else if (chosen == showImage) {
         SelectNode(node);
         details->ShowImageTab();
@@ -572,6 +599,55 @@ void MainWindow::StartExtract(int node) {
 }
 
 /* ------------------------------------------------------------ */
+void MainWindow::EditPackageInfo(const QString &startTab) {
+    if (!snap || savingDialog)
+        return;
+    if (!snap->writable) {
+        QMessageBox::information(this, "Edit package information",
+                                 QString("%1 is read-only, so it cannot be edited.").arg(QDir::toNativeSeparators(snap->path)));
+        return;
+    }
+    EditPackageDialog dlg(snap->info, snap->path, startTab, this);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    const PackageInfo info = dlg.Info();
+    if (info == snap->info)
+        return;
+
+    /* the archive is rewritten in place; it cannot be stopped part way */
+    logView->appendPlainText(QString("%1  Saving package information to %2").arg(QTime::currentTime().toString("HH:mm:ss"), QDir::toNativeSeparators(snap->path)));
+    statusBar()->showMessage("Saving package information…");
+    savingDialog = new LoadingDialog(QDir::toNativeSeparators(snap->path), this, "Saving package", "Writing…", false);
+    savingDialog->setAttribute(Qt::WA_DeleteOnClose);
+    savingDialog->show();
+    UpdateActions();
+    logTimer->start();
+    QMetaObject::invokeMethod(worker, "UpdatePackageInfo", Qt::QueuedConnection, Q_ARG(PackageInfo, info));
+}
+
+void MainWindow::OnPackageUpdated(SnapshotPtr s) {
+    PollLog();
+    logTimer->stop();
+    if (savingDialog)
+        savingDialog->accept();
+    savingDialog = nullptr;
+
+    /* only package-level fields changed, so the tree keeps its shape: update
+       the root item in place, keeping the user's expansion and selection */
+    snap = s;
+    if (QStandardItem *root = model->item(0, 0)) {
+        root->setText(snap->nodes[0].label);
+        root->setToolTip(snap->nodes[0].title);
+    }
+    details->ReplaceSnapshot(snap);
+    Settings::AddRecent({snap->path, snap->name,
+                         QString("%1 subjects · %2").arg(snap->subjectCount).arg(HumanSize(snap->unzippedSize)),
+                         QDateTime::currentDateTime()});
+    statusBar()->showMessage("Package information saved", 8000);
+    UpdateActions();
+}
+
+/* ------------------------------------------------------------ */
 void MainWindow::PollLog() {
     if (!worker)
         return;
@@ -582,6 +658,8 @@ void MainWindow::PollLog() {
     logView->appendPlainText(trimmed);
     if (loadingDialog)
         loadingDialog->AppendLog(trimmed);
+    if (savingDialog)
+        savingDialog->AppendLog(trimmed);
 }
 
 void MainWindow::UpdateRecentMenu() {
@@ -604,7 +682,9 @@ void MainWindow::UpdateRecentMenu() {
 
 void MainWindow::UpdateActions() {
     const bool open = !snap.isNull();
-    closeAction->setEnabled(open);
+    const bool saving = !savingDialog.isNull();
+    editPackageAction->setEnabled(open && !saving && snap->writable);
+    closeAction->setEnabled(open && !saving);
     validateAction->setEnabled(open);
     infoAction->setEnabled(open);
     filter->setEnabled(open);
@@ -625,6 +705,8 @@ void MainWindow::SetTheme(const QString &name) {
             mw->validateAction->setIcon(Icons::Validate());
             mw->infoAction->setIcon(Icons::Info());
             mw->extractAction->setIcon(Icons::Extract());
+            mw->editPackageAction->setIcon(Icons::Edit());
+            mw->details->RefreshIcons();
             const int sel = mw->SelectedNode();
             mw->PopulateTree();
             if (sel >= 0)
@@ -635,6 +717,12 @@ void MainWindow::SetTheme(const QString &name) {
 
 /* ------------------------------------------------------------ */
 void MainWindow::closeEvent(QCloseEvent *e) {
+    if (savingDialog) {
+        /* closing would wait for the save anyway; make that visible instead */
+        statusBar()->showMessage("Wait for the package to finish saving before closing");
+        e->ignore();
+        return;
+    }
     if (loading) {
         statusBar()->showMessage("Waiting for the package read to finish…");
     }

@@ -53,6 +53,7 @@ public slots:
     void Extract(const ExtractRequest &req);
     void ListFiles(int node, const QString &virtualPath);
     void PrepareSeriesImages(int node, const QString &virtualPath);
+    void UpdatePackageInfo(const PackageInfo &info);
 
 signals:
     void Opened(SnapshotPtr snapshot);
@@ -62,6 +63,8 @@ signals:
     void ExtractFinished(bool ok, const QString &message);
     void FilesListed(int node, const QStringList &files, const QString &error);
     void SeriesImagesReady(int node, const SliceList &slices, const QString &error);
+    void PackageUpdated(SnapshotPtr snapshot);
+    void UpdateFailed(const QString &message);
 
 private:
     QMutex sqrlMutex;                   /* guards the sqrl pointer for DrainLog() */

@@ -71,6 +71,7 @@ struct PackageNode {
     QList<NodeTable> extraTabs;     /* observations, interventions, analyses */
     QString readme;                 /* package only */
     QString changes;                /* package only */
+    QString notes;                  /* package only (usually JSON) */
 
     /* series only */
     PropList params;                /* params.json, sorted by key */
@@ -81,6 +82,24 @@ struct PackageNode {
     ExtractPlan extract;
 };
 
+/* the package fields a user can edit (the same set as `squirrel modify
+   --operation update --object package`) */
+struct PackageInfo {
+    QString name;
+    QString description;
+    QString license;
+    QString readme;
+    QString changes;
+    QString notes;
+
+    bool operator==(const PackageInfo &o) const {
+        return name == o.name && description == o.description && license == o.license &&
+               readme == o.readme && changes == o.changes && notes == o.notes;
+    }
+    bool operator!=(const PackageInfo &o) const { return !(*this == o); }
+};
+Q_DECLARE_METATYPE(PackageInfo)
+
 struct PackageSnapshot {
     QString path;
     QString name;
@@ -89,6 +108,8 @@ struct PackageSnapshot {
     int subjectCount = 0;
     int studyCount = 0;
     int seriesCount = 0;
+    PackageInfo info;               /* editable package fields, as stored */
+    bool writable = false;          /* the package file can be written */
     QVector<PackageNode> nodes;    /* nodes[0] is the package root */
 
     QString StatusSummary() const;

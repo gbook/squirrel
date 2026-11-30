@@ -193,6 +193,9 @@ SnapshotPtr BuildSnapshot(squirrel *sqrl) {
     };
     root.readme = sqrl->Readme;
     root.changes = sqrl->Changes;
+    root.notes = sqrl->Notes;
+    snap->info = {sqrl->PackageName, sqrl->Description, sqrl->License, sqrl->Readme, sqrl->Changes, sqrl->Notes};
+    snap->writable = QFileInfo(snap->path).isWritable();
     int rootIdx = b.Add(root, -1);
 
     /* ----- subjects / studies / series ----- */

@@ -179,3 +179,44 @@ void PackageWorker::PrepareSeriesImages(int node, const QString &virtualPath) {
     else
         emit SeriesImagesReady(node, slices, QString());
 }
+
+/* ------------------------------------------------------------ */
+/* Writes the edited package fields into the archive's squirrel.json (and the
+   embedded squirrel.db) with WriteUpdate(), then sends a fresh snapshot. If the
+   write fails, the in-memory fields go back to what the archive still holds. */
+void PackageWorker::UpdatePackageInfo(const PackageInfo &info) {
+    if (!sqrl) {
+        emit UpdateFailed("No package is open.");
+        return;
+    }
+    const QString path = sqrl->GetPackagePath();
+    if (!QFileInfo(path).isWritable()) {
+        emit UpdateFailed(QString("%1 is read-only, so the changes cannot be saved.").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+
+    const PackageInfo before{sqrl->PackageName, sqrl->Description, sqrl->License, sqrl->Readme, sqrl->Changes, sqrl->Notes};
+    const QDateTime beforeDatetime = sqrl->Datetime;   /* WriteUpdate() stamps the write time */
+
+    sqrl->PackageName = info.name;
+    sqrl->Description = info.description;
+    sqrl->License = info.license;
+    sqrl->Readme = info.readme;
+    sqrl->Changes = info.changes;
+    sqrl->Notes = info.notes;
+    sqrl->Log("Saving package information");
+
+    if (!sqrl->WriteUpdate()) {
+        sqrl->PackageName = before.name;
+        sqrl->Description = before.description;
+        sqrl->License = before.license;
+        sqrl->Readme = before.readme;
+        sqrl->Changes = before.changes;
+        sqrl->Notes = before.notes;
+        sqrl->Datetime = beforeDatetime;
+        emit UpdateFailed("The package could not be updated. The log panel has the details.");
+        return;
+    }
+    sqrl->Log("Package information saved");
+    emit PackageUpdated(BuildSnapshot(sqrl.get()));
+}

@@ -63,6 +63,8 @@ private:
     int SelectedNode() const;
     void ShowTreeMenu(const QPoint &pos);
     void StartExtract(int node);
+    void EditPackageInfo(const QString &startTab = QString());
+    void OnPackageUpdated(SnapshotPtr snapshot);
     void PollLog();
     void UpdateRecentMenu();
     void UpdateActions();
@@ -77,6 +79,7 @@ private:
     QString loadingPath;
     QPointer<LoadingDialog> loadingDialog;
     QPointer<ExtractDialog> extractDialog;
+    QPointer<LoadingDialog> savingDialog;
 
     SnapshotPtr snap;
 
@@ -97,6 +100,7 @@ private:
 
     /* actions */
     QAction *openAction, *closeAction, *extractAction, *quitAction;
+    QAction *editPackageAction;
     QAction *validateAction, *infoAction, *treeAction, *aboutAction;
     QActionGroup *themeGroup;
     QMenu *recentMenu;
