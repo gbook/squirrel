@@ -1,5 +1,5 @@
 Name:           squirrel
-Version:        2026.11.541
+Version:        2026.11.543
 Release:        1%{?dist}
 Summary:        Squirrel neuroimaging utilities
 
