@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds squirrel (CLI + GUI) for Windows and creates the .msi installer, driven
+# Builds squirrel (CLI + GUI) for Windows and creates the .msi installer and the
+# standalone (portable) .zip, driven
 # from WSL. The compile and packaging run with the Windows tools (MSVC, Qt,
 # CMake, WiX) through WSL interop; nothing is cross-compiled.
 #
@@ -11,7 +12,10 @@
 #      skips build folders; bin/dcmtk-bin is untouched). SKIP_SYNC=1 skips it.
 #   2. Configure + build Release with the Visual Studio 2022 generator in
 #      <win-repo>/src/build-msi.
-#   3. cpack -> squirrel_<version>_Windows-x64.msi, copied into ./installers/.
+#   3. cpack -> squirrel_<version>_Windows-x64.msi and
+#               squirrel_<version>_Windows-x64-portable.zip, copied into ./installers/.
+#      The .zip has the same files as the .msi; unzip anywhere and run
+#      bin/squirrel-gui.exe. NO_MSI=1 makes only the .zip (WiX not needed).
 #
 # The full output goes to ./installers/logs/squirrel_<version>_Windows.log
 # (unless NO_LOG=1, for callers that log it themselves).
@@ -34,6 +38,7 @@ QT_DIR="${QT_DIR:-C:/Qt/6.9.3/msvc2022_64}"
 DCMTK_DIR="${DCMTK_DIR:-C:/Program Files (x86)/DCMTK/cmake}"
 WIN_CMAKE="${WIN_CMAKE:-C:/Program Files/CMake/bin}"
 SKIP_SYNC="${SKIP_SYNC:-0}"
+NO_MSI="${NO_MSI:-0}"
 
 command -v cmd.exe >/dev/null 2>&1 || { echo "cmd.exe not found: this script must run in WSL with Windows interop enabled"; exit 1; }
 command -v rsync   >/dev/null 2>&1 || { echo "This script requires rsync (sudo apt install rsync)"; exit 1; }
@@ -61,6 +66,13 @@ CPACK_WIX_ARGS=()
 ver() { grep -m1 "#define $1 " "$SRCDIR/src/squirrel/squirrelVersion.h" | cut -d'"' -f2; }
 VERSION="$(ver UTIL_VERSION_MAJ).$(ver UTIL_VERSION_MIN).$(ver UTIL_BUILD_NUM)"
 MSI="squirrel_${VERSION}_Windows-x64.msi"
+ZIP="squirrel_${VERSION}_Windows-x64-portable.zip"
+PACKAGES=("$ZIP")
+CPACK_GENERATORS="ZIP"
+if [ "$NO_MSI" != "1" ]; then
+    PACKAGES=("$MSI" "$ZIP")
+    CPACK_GENERATORS="WIX;ZIP"
+fi
 
 OUTDIR="$SRCDIR/installers"
 LOGDIR="$OUTDIR/logs"
@@ -102,12 +114,30 @@ echo -e "\n ----- Configuring (Visual Studio 2022, x64) -----\n"
 echo -e "\n ----- Building Release -----\n"
 "$CMAKE_EXE" --build "$WIN_BUILD" --config Release --parallel
 
-# ----- 3. installer ------------------------------------------------------------------
-echo -e "\n ----- Creating $MSI -----\n"
-(cd "$BUILDDIR" && "$CPACK_EXE" -C Release -G WIX "${CPACK_WIX_ARGS[@]}")
+# ----- 3. installer + portable zip ----------------------------------------------------
+echo -e "\n ----- Creating ${PACKAGES[*]} -----\n"
+# Remove last run's packages so a stale file can't be mistaken for this one.
+for P in "${PACKAGES[@]}"; do rm -f "$BUILDDIR/$P"; done
+(cd "$BUILDDIR" && "$CPACK_EXE" -C Release -G "$CPACK_GENERATORS" "${CPACK_WIX_ARGS[@]}")
 
-[ -f "$BUILDDIR/$MSI" ] || { echo "cpack finished but $MSI was not found in $BUILDDIR"; exit 1; }
+for P in "${PACKAGES[@]}"; do
+    [ -f "$BUILDDIR/$P" ] || { echo "cpack finished but $P was not found in $BUILDDIR"; exit 1; }
+done
+
+# squirrel can't open a package without 7z.dll next to the exe (see windows.cmake).
+if command -v unzip >/dev/null 2>&1; then
+    # List first: piping into 'grep -q' can SIGPIPE unzip, which pipefail reports as failure.
+    ZIP_LIST="$(unzip -Z1 "$BUILDDIR/$ZIP")"
+    grep -qi '/bin/7z\.dll$' <<< "$ZIP_LIST" \
+        || { echo "ERROR: $ZIP does not contain bin/7z.dll"; exit 1; }
+    echo "Verified: $ZIP contains bin/7z.dll"
+else
+    echo "WARNING: unzip not found, not checking $ZIP for 7z.dll (sudo apt install unzip)"
+fi
+
 mkdir -p "$OUTDIR"
-cp -v "$BUILDDIR/$MSI" "$OUTDIR/"
-echo -e "\nDone: $OUTDIR/$MSI"
+for P in "${PACKAGES[@]}"; do
+    cp -v "$BUILDDIR/$P" "$OUTDIR/"
+    echo "Done: $OUTDIR/$P"
+done
 echo "# Finished: $(date '+%Y-%m-%d %H:%M:%S')"

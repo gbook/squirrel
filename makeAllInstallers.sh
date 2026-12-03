@@ -13,13 +13,13 @@
 #
 # Finished installers are collected into ./installers/ with distro-tagged names.
 # The Python wheels (manylinux, built in a container) are collected there too.
-# The Windows .msi is built last with build-windows.sh (MSVC/Qt/WiX on the
+# The Windows .msi and portable .zip are built last with build-windows.sh (MSVC/Qt/WiX on the
 # Windows side, via WSL interop, in /mnt/c/squirrel); set SKIP_WINDOWS=1 to
 # leave it out, or WINDOWS_REPO=<path> to use another Windows checkout.
 # Each target's full build output is also written to ./installers/logs/
 # (e.g. squirrel_2026.11.515_AlmaLinux-8.log), along with a summary file, so a
 # failure in the summary can be traced back to its log.
-# Old installers (.deb/.rpm/.msi/.whl) in ./installers/ are deleted at the start
+# Old installers (.deb/.rpm/.msi/.zip/.whl) in ./installers/ are deleted at the start
 # of each run; logs are kept.
 
 SRCDIR="$(pwd)"
@@ -53,7 +53,7 @@ mkdir -p "$OUTDIR" "$LOGDIR"
 # Start from an empty set of installers so OUTDIR holds only this run's output.
 # Logs are versioned and kept.
 echo "Removing old installers from $OUTDIR..."
-find "$OUTDIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.whl' -o -name '*.missing-7z' \) -print -delete
+find "$OUTDIR" -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.msi' -o -name '*.zip' -o -name '*.whl' -o -name '*.missing-7z' \) -print -delete
 
 # Log file for a target, versioned so earlier runs are kept.
 logfile() {   # $1 = target name
@@ -212,14 +212,14 @@ else
     fi
 fi
 
-# --- Windows .msi ---
+# --- Windows .msi + portable .zip ---
 # Built on the Windows side (Visual Studio, Qt, WiX) through WSL interop by
 # build-windows.sh, which syncs src/ into the Windows checkout first and copies
-# the finished .msi into OUTDIR.
+# the finished .msi and .zip into OUTDIR.
 WINDOWS_REPO="${WINDOWS_REPO:-/mnt/c/squirrel}"
 echo ""
 echo "=========================================="
-echo "  Windows: building .msi"
+echo "  Windows: building .msi + portable .zip"
 echo "=========================================="
 start_log Windows
 if [ "$SKIP_WINDOWS" = "1" ]; then
