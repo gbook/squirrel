@@ -1,5 +1,6 @@
 /bin
 /src/tests
+/installers
 
 # Qt Creator: per-user project settings (CMakeLists.txt.user, *.user.<hash>)
 *.user
