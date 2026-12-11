@@ -92,6 +92,8 @@ if(UNIX)
         ${DCM2NIIX_DIR}/nii_foreign.cpp
         ${DCM2NIIX_DIR}/nii_ortho.cpp
         ${DCM2NIIX_DIR}/jpg_0XC3.cpp
+        ${DCM2NIIX_DIR}/dicom_fragments.cpp
+        ${DCM2NIIX_DIR}/reproin.cpp
         ${DCM2NIIX_DIR}/ujpeg.cpp
         ${DCM2NIIX_DIR}/cJSON.cpp
         ${DCM2NIIX_DIR}/base64.cpp)
