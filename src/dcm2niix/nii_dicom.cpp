@@ -1466,6 +1466,9 @@ int csaICEdims(unsigned char buff[]) {
 	TCSAitem itemCSA;
 	int lPos = 0;
 	memcpy(&itemCSA, &buff[lPos], sizeof(itemCSA));
+	// Storage order is always little-endian, so byte-swap required values if necessary
+	if (!littleEndianPlatform())
+		nifti_swap_4bytes(1, &itemCSA.xx2_Len);
 	int coilNumber = -1;
 	if (itemCSA.xx2_Len > 0) {
 		lPos += sizeof(itemCSA);
@@ -1503,13 +1506,20 @@ bool csaIsPhaseMap(unsigned char buff[], int nItems) {
 		if (!littleEndianPlatform())
 			nifti_swap_4bytes(1, &itemCSA.xx2_Len);
 		if (itemCSA.xx2_Len > 0) {
+			// Copy the whole payload (not just 4 bytes) and terminate it, so strcmp
+			// compares real data; free on every path. Bounds are pre-validated by
+			// readCSAImageHeader().
 			char *cString = (char *)malloc(sizeof(char) * (itemCSA.xx2_Len + 1));
-			memcpy(cString, &buff[lPos], sizeof(itemCSA.xx2_Len)); // TPX memcpy(&cString, &buff[lPos], sizeof(cString));
+			if (cString == NULL)
+				return false;
+			memcpy(cString, &buff[lPos], itemCSA.xx2_Len);
+			cString[itemCSA.xx2_Len] = '\0';
 			lPos += ((itemCSA.xx2_Len + 3) / 4) * 4;
 			// printMessage(" %d item length %d = %s\n",lI, itemCSA.xx2_Len, cString);
-			if (strcmp(cString, "CC:ComplexAdd") == 0)
-				return true;
+			bool isComplexAdd = (strcmp(cString, "CC:ComplexAdd") == 0);
 			free(cString);
+			if (isComplexAdd)
+				return true;
 		}
 	} // for each item
 	return false;
@@ -1618,14 +1628,49 @@ int readCSAImageHeader(unsigned char *buff, int lLength, struct TCSAdata *CSA, i
 	int itemsOK;
 	float lFloats[7];
 	for (int lT = 1; lT <= lnTag; lT++) {
+		// Every read below is bounds-checked against lLength: a corrupt CSA header
+		// must not walk past the buffer. The caller ignores the return value, so
+		// EXIT_FAILURE just leaves the remaining CSA fields at their defaults.
+		if (lPos + (int)sizeof(tagCSA) > lLength) {
+			printWarning("CSA Image Header (0029,1010) truncated or corrupted; ignoring remaining tags\n");
+			return EXIT_FAILURE;
+		}
 		memcpy(&tagCSA, &buff[lPos], sizeof(tagCSA)); // read tag
 		lPos += sizeof(tagCSA);
 		// Storage order is always little-endian, so byte-swap required values if necessary
 		if (!littleEndianPlatform())
 			nifti_swap_4bytes(1, &tagCSA.nitems);
+		tagCSA.name[63] = '\0'; // name comes from the file; ensure strcmp() stays inside it
+		// nitems must be non-negative, and that many 16-byte item headers must fit
+		if ((tagCSA.nitems < 0) || (tagCSA.nitems > (lLength - lPos) / (int)sizeof(itemCSA))) {
+			printWarning("CSA Image Header (0029,1010) tag '%s' has invalid item count %d; ignoring remaining tags\n", tagCSA.name, tagCSA.nitems);
+			return EXIT_FAILURE;
+		}
 		if (isVerbose > 1) // extreme verbosity: show every CSA tag
 			printMessage("   %d CSA of %s %d\n", lPos, tagCSA.name, tagCSA.nitems);
 		if (tagCSA.nitems > 0) {
+			// Walk and validate this tag's items before any helper reads them, to
+			// find where the tag ends. Helpers only touch bytes in [lPos, tagEnd).
+			// tagEnd may exceed lLength by at most 3 padding bytes; the next read
+			// is checked first, and xx2_Len is bounded before adding padding, so
+			// no int overflow is possible.
+			int tagEnd = lPos;
+			for (int lI = 1; lI <= tagCSA.nitems; lI++) {
+				if (tagEnd + (int)sizeof(itemCSA) > lLength) {
+					printWarning("CSA Image Header (0029,1010) item header out of bounds in tag '%s'; ignoring remaining tags\n", tagCSA.name);
+					return EXIT_FAILURE;
+				}
+				memcpy(&itemCSA, &buff[tagEnd], sizeof(itemCSA));
+				tagEnd += sizeof(itemCSA);
+				// Storage order is always little-endian, so byte-swap required values if necessary
+				if (!littleEndianPlatform())
+					nifti_swap_4bytes(1, &itemCSA.xx2_Len);
+				if ((itemCSA.xx2_Len < 0) || (itemCSA.xx2_Len > lLength - tagEnd)) {
+					printWarning("CSA Image Header (0029,1010) item length %d invalid in tag '%s'; ignoring remaining tags\n", itemCSA.xx2_Len, tagCSA.name);
+					return EXIT_FAILURE;
+				}
+				tagEnd += ((itemCSA.xx2_Len + 3) / 4) * 4;
+			}
 			if (strcmp(tagCSA.name, "ImageHistory") == 0)
 				CSA->isPhaseMap = csaIsPhaseMap(&buff[lPos], tagCSA.nitems);
 			else if (strcmp(tagCSA.name, "ICE_Dims") == 0)
@@ -1651,21 +1696,25 @@ int readCSAImageHeader(unsigned char *buff, int lLength, struct TCSAdata *CSA, i
 				CSA->sliceNormV[3] = lFloats[3];
 				if (isVerbose > 1)
 					printMessage("   SliceNormalVector %f %f %f\n", CSA->sliceNormV[1], CSA->sliceNormV[2], CSA->sliceNormV[3]);
-			} else if (strcmp(tagCSA.name, "SliceMeasurementDuration") == 0)
+			} else if ((strcmp(tagCSA.name, "SliceMeasurementDuration") == 0) && (tagCSA.nitems > 2))
 				CSA->sliceMeasurementDuration = csaMultiFloat(&buff[lPos], 3, lFloats, &itemsOK);
-			else if (strcmp(tagCSA.name, "BandwidthPerPixelPhaseEncode") == 0)
+			else if ((strcmp(tagCSA.name, "BandwidthPerPixelPhaseEncode") == 0) && (tagCSA.nitems > 2))
 				CSA->bandwidthPerPixelPhaseEncode = csaMultiFloat(&buff[lPos], 3, lFloats, &itemsOK);
-			else if (strcmp(tagCSA.name, "ImaRelTablePosition") == 0) { // issue890
+			else if ((strcmp(tagCSA.name, "ImaRelTablePosition") == 0) && (tagCSA.nitems > 2)) { // issue890
 				csaMultiFloat(&buff[lPos], 3, lFloats, &itemsOK);
 				CSA->tablePos[0] = 1.0;
 				CSA->tablePos[1] = lFloats[1];
 				CSA->tablePos[2] = lFloats[2];
 				CSA->tablePos[3] = -lFloats[3];
 			} else if ((strcmp(tagCSA.name, "MosaicRefAcqTimes") == 0) && (tagCSA.nitems > 3)) {
-				if (itemsOK > kMaxEPI3D) {
+				// Check this tag's item count (not itemsOK left over from a previous
+				// tag): up to nitems values are copied into sliceTiming[kMaxEPI3D].
+				if (tagCSA.nitems > kMaxEPI3D) {
 					printError("Please increase kMaxEPI3D and recompile\n");
 				} else {
 					float *sliceTimes = (float *)malloc(sizeof(float) * (tagCSA.nitems + 1));
+					if (sliceTimes == NULL)
+						return EXIT_FAILURE;
 					csaMultiFloat(&buff[lPos], tagCSA.nitems, sliceTimes, &itemsOK);
 					for (int z = 0; z < kMaxEPI3D; z++)
 						CSA->sliceTiming[z] = -1.0;
@@ -1678,14 +1727,7 @@ int readCSAImageHeader(unsigned char *buff, int lLength, struct TCSAdata *CSA, i
 				CSA->protocolSliceNumber1 = (int)round(csaMultiFloat(&buff[lPos], 1, lFloats, &itemsOK));
 			else if (strcmp(tagCSA.name, "PhaseEncodingDirectionPositive") == 0)
 				CSA->phaseEncodingDirectionPositive = (int)round(csaMultiFloat(&buff[lPos], 1, lFloats, &itemsOK));
-			for (int lI = 1; lI <= tagCSA.nitems; lI++) {
-				memcpy(&itemCSA, &buff[lPos], sizeof(itemCSA));
-				lPos += sizeof(itemCSA);
-				// Storage order is always little-endian, so byte-swap required values if necessary
-				if (!littleEndianPlatform())
-					nifti_swap_4bytes(1, &itemCSA.xx2_Len);
-				lPos += ((itemCSA.xx2_Len + 3) / 4) * 4;
-			}
+			lPos = tagEnd; // skip this tag's items (validated above)
 		} // if at least 1 item
 	} // for lT 1..lnTag
 	if (CSA->protocolSliceNumber1 > 1)

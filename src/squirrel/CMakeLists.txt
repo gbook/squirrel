@@ -98,7 +98,8 @@ if(UNIX)
         ${DCM2NIIX_DIR}/cJSON.cpp
         ${DCM2NIIX_DIR}/base64.cpp)
     target_sources(squirrellib PRIVATE ${DCM2NIIX_SOURCES})
-    # Bundled, unmodified third-party code with many upstream warnings: silence
+    # Bundled third-party code (upstream v1.0.20261029 console/, plus a local
+    # bounds-checking fix in readCSAImageHeader) with many upstream warnings: silence
     # warnings for these files only, so squirrel's own warnings stay visible.
     set_source_files_properties(${DCM2NIIX_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
     target_compile_definitions(squirrellib PRIVATE
